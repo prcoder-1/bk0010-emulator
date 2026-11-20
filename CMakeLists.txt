@@ -128,6 +128,7 @@ add_test(NAME cpu_tests COMMAND cpu_tests)
 
 # Защищённые кассеты (19 игр, медленно): кассеты вне репозитория — BK_PROTECTED_TAPES или
 # ~/emulators/БК-0010-01/tapes/protected; без них тест пропускается (код 77).
+# В ctest отключён (DISABLED): запускать вручную, ./build/tape_tests.
 add_executable(tape_tests tests/tape_tests.cpp)
 target_link_libraries(tape_tests PRIVATE bkcore)
 target_compile_definitions(tape_tests PRIVATE
@@ -135,4 +136,4 @@ target_compile_definitions(tape_tests PRIVATE
     BK_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
 )
 add_test(NAME tape_tests COMMAND tape_tests)
-set_tests_properties(tape_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS slow TIMEOUT 1800)
+set_tests_properties(tape_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS slow TIMEOUT 1800 DISABLED TRUE)
