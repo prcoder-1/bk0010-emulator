@@ -720,6 +720,7 @@ void Board::reset() {
     stopPending_ = false;
     busErrorPending_ = false;
     keyHeld_ = false;
+    keyBitAt_ = 0;
     keyIntVec_ = 060;
     // Timer power-on state: остановлен, счётчик и предел — «все единицы».
     //
@@ -1367,7 +1368,7 @@ void Board::loadBus(SnapReader& r) {
 // Общий конец загрузки: таймер считает от «сейчас», ЦП не стоит, растр — по скроллу.
 // Остальное, если есть, поправит хвост BKX1.
 void Board::finishLoad(const std::vector<uint8_t>& in, size_t off) {
-    keyIntPending_ = false; keyIntDeferAt_ = 0;
+    keyIntPending_ = false; keyIntDeferAt_ = 0; keyBitAt_ = 0;
     timerPeriod_ = timerPeriodFor(timerCsr_);
     timerStart_ = totalTicks_;
     cpu_.clearHalt(); cpu_.clearWait();
@@ -1493,6 +1494,9 @@ void Board::saveStateExt(std::vector<uint8_t>& out) const {
     tape_.saveState(p, totalTicks_);      // позиция ленты, кнопки, двигатель (кассета — нет)
     // Набор ПЗУ семейства БК-0010 (ПЗУ в снимок не входит): 1 — блок МСТД, 2 — БК-0010.
     put8((mem_.mstd() ? 1 : 0) | (machine_ == Machine::Bk0010Focal ? 2 : 0));
+    // Остаток задержки разряда 6 0177716 после нажатия (0 — бит уже установился).
+    const uint64_t keyBit = keyBitAt_ > totalTicks_ ? keyBitAt_ - totalTicks_ : 0;
+    put(&keyBit, sizeof keyBit);
     auto tail = [&](const char* tag, const std::vector<uint8_t>& body) {
         const uint32_t len = static_cast<uint32_t>(body.size());
         out.insert(out.end(), tag, tag + 4);
@@ -1610,6 +1614,8 @@ void Board::loadBkx1(const std::vector<uint8_t>& in, size_t off, size_t end) {
             if (!romDir_.empty()) loadRoms(romDir_);
         }
     }
+    uint64_t keyBit = 0;
+    if (get(&keyBit, sizeof keyBit)) keyBitAt_ = totalTicks_ + keyBit;
 }
 
 bool Board::saveState(const std::string& path) {
@@ -1760,7 +1766,25 @@ void Board::pressKey(uint16_t bkCode) {
     keyIntPending_ = true;
     // Прерывание придерживаем на четверть кадра (см. keyIntDeferAt_ и разбор в
     // tryDeliverInterrupts): опрашивающая игра должна успеть прочитать код.
-    keyIntDeferAt_ = totalTicks_ + static_cast<uint64_t>(ticksPerFrame() / 4);
+    keyIntDeferAt_ = totalTicks_ + keyIrqDelayTicks();
+}
+
+uint64_t Board::keyIrqDelayTicks() const { return static_cast<uint64_t>(ticksPerFrame() / 4); }
+
+// Разряд 6 0177716 — это RP1 (вывод 20 ВП1-014) через К561ПУ4 (D2.5) на шину: конденсатор
+// гашения дребезга нажатия заряжается, 014 по своему порогу выдаёт готовность и IRQ, КМОП-буфер
+// с порогом около Uпит/2 срабатывает позже. Замер Blaire Cas на БК-0011М (2026-11-25): бит
+// гаснет через ~186 тиков таймера /128 (5,95 мс) после прерывания. Тот же зазор — на всех
+// машинах (номиналы RC по схемам у них разные, но замера нет).
+uint64_t Board::keyBitDelayTicks() const {
+    const int gapUs = 5952;
+    return keyIrqDelayTicks() + static_cast<uint64_t>(int64_t(gapUs) * cpuFreqHz_ / 1000000);
+}
+
+void Board::setKeyHeld(bool held, bool settled) {
+    if (held && (settled || !keyHeld_))
+        keyBitAt_ = settled ? 0 : totalTicks_ + keyBitDelayTicks();
+    keyHeld_ = held;
 }
 
 // Кадровый запрос ЗАЩЁЛКИВАЕТСЯ, а не выдаётся мгновенно: если в этот момент
@@ -2047,7 +2071,7 @@ static constexpr uint16_t BOS_KEY_CHECK = 0140376;
 bool Board::bootBosMonitor() {
     if (!bk11()) return false;
     reset();
-    setKeyHeld(true);                     // разряд 6 регистра 0177716: клавиша нажата
+    setKeyHeld(true, true);               // разряд 6 0177716: клавиша держится с включения
     bool hit = false;
     for (int tries = 0; tries < 300 && !hit; ++tries) {
         runUntil(BOS_KEY_CHECK, static_cast<int>(ticksPerFrame()));
@@ -2347,7 +2371,7 @@ bool Board::regValue(uint16_t addr, uint16_t& value) const {
         // ленты (магнитофон, Tape). Бит 2 — «была запись в системный регистр» (внешняя схема
         // ВР1, GID devemu/Board.cpp:1264-1268), гасится чтением.
         value = static_cast<uint16_t>((bk11() ? START_VECTOR11 : 0100000) | 0200
-                                      | (keyHeld_ ? 0 : 0100) | (sysWriteFlag_ ? 004 : 0)
+                                      | (keyBitLow() ? 0 : 0100) | (sysWriteFlag_ ? 004 : 0)
                                       | (tape_.level(totalTicks_) ? 040 : 0)
                                       | (azOn_ ? az_.sel1() : 0));   // плата отвечает тоже (ИЛИ)
         return true;

@@ -599,6 +599,7 @@ int main(int argc, char** argv) {
         // has already drained 0177662.
         CHECK(b.memory().readWord(0177716) & 0100, "keyboard: 0177716 bit high with no key held");
         b.setKeyHeld(true);
+        b.runTicks(static_cast<int>(b.keyBitDelayTicks()));   // бит отстаёт от нажатия (RP1)
         CHECK(!(b.memory().readWord(0177716) & 0100), "keyboard: 0177716 bit low while key held");
         b.memory().readWord(0177662);   // draining the code register must not release it
         CHECK(!(b.memory().readWord(0177716) & 0100), "keyboard: 0177716 still low after code read while held");
@@ -661,6 +662,67 @@ int main(int argc, char** argv) {
         CHECK((c.memory().readWord(0177662) & 0177) == 0101, "клавиатура: опрос успел прочитать код");
         c.runTicks(c.ticksPerFrame());
         CHECK(c.cpu().pc() == 01000, "клавиатура: прочитанный код прерывание отменяет");
+    }
+
+    // ---- Клавиатура: разряд 6 0177716 гаснет ПОСЛЕ прерывания ----
+    // Бит идёт с конденсатора RP1 через К561ПУ4, её порог выше порога 014: сначала IRQ,
+    // потом «нажата» (замер Blaire Cas на 11М: ~186 тиков таймера /128). Игра, снимающая
+    // флаг из ISR по «все отжаты», на железе теряет нажатие — эмулятор должен так же.
+    SECTION("Клавиатура: разряд 6 0177716 гаснет после прерывания")
+    {
+        for (const Machine mach : {Machine::Bk0011m, Machine::Bk0010, Machine::Bk0010Focal}) {
+            const char* name = Board::machineName(mach);
+            Board b;
+            b.setMachine(mach);
+            b.reset();
+            Memory& m = b.memory();
+            // ISR: INC @#2100; RTI. Основной цикл: BIT #100,@#177716 / BEQ . / CLR @#2100 / BR цикл.
+            m.pokeWord(060, 02000); m.pokeWord(062, 0);
+            const uint16_t isr[] = {005237, 02100, 000002};
+            for (int i = 0; i < 3; ++i) m.pokeWord(02000 + 2 * i, isr[i]);
+            const uint16_t prog[] = {032737, 0100, 0177716, 001774, 005037, 02100, 000771};
+            for (int i = 0; i < 7; ++i) m.pokeWord(01000 + 2 * i, prog[i]);
+            m.writeWord(0177660, 0);
+            m.pokeWord(02100, 0);
+            b.cpu().reset(01000, 0);
+            b.cpu().r[6] = 0700;
+            b.runTicks(1000);
+            b.pressKey(0101);
+            b.setKeyHeld(true);
+            bool entered = false, bitAtEntry = false;
+            for (int i = 0; i < 200000 && !entered; ++i) {
+                b.stepInstruction();
+                if (b.cpu().pc() == 02000) { entered = true; bitAtEntry = (b.peekReg(0177716) & 0100) != 0; }
+            }
+            CHECK(entered && bitAtEntry, std::string(name) + ": в ISR клавиатуры разряд 6 ещё 1");
+            b.runTicks(2000);
+            CHECK(m.peekWord(02100) == 0, std::string(name) + ": флаг из ISR снят циклом по «отжато» (как на железе)");
+            b.runTicks(static_cast<int>(b.keyBitDelayTicks()));
+            CHECK(!(m.readWord(0177716) & 0100), std::string(name) + ": через зазор разряд 6 = 0");
+            const uint64_t gap = b.keyBitDelayTicks() - b.keyIrqDelayTicks();
+            const uint64_t want = mach == Machine::Bk0011m ? 23808 : 17856;   // 5,95 мс при 4 / 3 МГц
+            CHECK(gap == want, std::string(name) + ": зазор IRQ → разряд 6 = 5,95 мс");
+            b.setKeyHeld(false);
+            CHECK(m.readWord(0177716) & 0100, std::string(name) + ": отпускание — разряд 6 сразу 1");
+        }
+        {
+            // Снимок посреди задержки: остаток задержки восстанавливается.
+            Board b;
+            b.setMachine(Machine::Bk0011m);
+            b.reset();
+            b.memory().pokeWord(01000, 000777);
+            b.cpu().reset(01000);
+            b.setKeyHeld(true);
+            b.runTicks(10000);
+            std::vector<uint8_t> snap;
+            b.saveStateMem(snap);
+            const uint64_t left = b.keyBitDelayTicks() - 10000;
+            b.setKeyHeld(false);
+            CHECK(b.loadStateMem(snap), "снимок с задержкой разряда 6 читается");
+            CHECK(b.keyHeld() && (b.memory().readWord(0177716) & 0100), "после снимка разряд 6 ещё 1");
+            b.runTicks(static_cast<int>(left) + 200);
+            CHECK(!(b.memory().readWord(0177716) & 0100), "после снимка разряд 6 гаснет в срок");
+        }
     }
 
     // ---- Клавиатура: маска 0177660 держит запрос, а не теряет его ----

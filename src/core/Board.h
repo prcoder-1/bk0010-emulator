@@ -337,10 +337,16 @@ public:
 
     // Physical key-held state, exposed through 0177716 bit 6 (active-low). Many
     // games (e.g. Digger) poll that bit to detect a key regardless of whether the
-    // monitor's keyboard ISR has already read the code register. Set on key-down,
-    // cleared on key-up; independent of the ready/DONE flag. See ioRead(REG_SYS).
-    void setKeyHeld(bool held) { keyHeld_ = held; }
+    // monitor's keyboard ISR has already read the code register. Independent of the
+    // ready/DONE flag. See ioRead(REG_SYS).
+    // Бит снимается с конденсатора RP1 через К561ПУ4, у которой порог выше, чем у 014:
+    // «нажата» он показывает ПОСЛЕ прерывания (keyBitDelayTicks), «отпущена» — сразу.
+    // settled — клавиша держится давно (с включения): бит сразу.
+    void setKeyHeld(bool held, bool settled = false);
     bool keyHeld() const { return keyHeld_; }
+    bool keyBitLow() const { return keyHeld_ && totalTicks_ >= keyBitAt_; }   // разряд 6 читается нулём
+    uint64_t keyIrqDelayTicks() const;     // от нажатия до прерывания (014)
+    uint64_t keyBitDelayTicks() const;     // от нажатия до разряда 6 0177716
 
     // Джойстик на параллельном порту 0177714 (активный уровень — высокий: нажато = 1).
     // Значение 16-битное: часть игр читают порт словом, а раскладка SWCorp держит
@@ -732,6 +738,7 @@ private:
     bool     stopPending_ = false;      // нажата клавиша «СТОП» (вектор 4, вне приоритета)
     bool     busErrorPending_ = false;  // обращение, которое шина не подтвердила («зависание»)
     bool     keyHeld_ = false;   // physical key down (0177716 bit 6, active-low)
+    uint64_t keyBitAt_ = 0;      // такт, с которого разряд 6 0177716 читается нулём
     uint16_t keyIntVec_ = 060;
     uint8_t  speaker_   = 0;     // уровень пьезодинамика 0..7 (биты 6,5,2 регистра 0177716)
     uint16_t joystick_  = 0;     // 0177714 на ЧТЕНИЕ: состояние джойстика (нажато = 1)

@@ -151,6 +151,11 @@ Two layers, deliberately decoupled:
   keyboard only populates more matrix positions (ГРАФ 0205, ЗАП 0206, СТИР 0207, УСТ ТАБ 015,
   СБР ТАБ 020, ГТ 024, ⇱ 022, diagonals 034–037); `src/ui/BkKeyboardWidget` is the on-screen
   keyboard (membrane for BK-0010, buttons otherwise) with the chip's modifier logic.
+- **0177716 bit 6 lags the keyboard IRQ**: it is the RP1 debounce capacitor of the 014 seen through
+  a К561ПУ4 with a higher threshold, so "pressed" appears AFTER the interrupt and "released" at once
+  (`Board::setKeyHeld` → `keyBitAt_`, `keyBitDelayTicks`): IRQ deferral + 5.95 ms (Blaire Cas's
+  11M measurement, 186 timer/128 ticks), the same on every machine (user's choice; RC values differ).
+  `setKeyHeld(true, true)` = held since power-on (BOS monitor boot). docs/BK0010-hardware.md «Клавиатура».
 - **Shared input tables** live in the core as header-only files so the GUI, the MCP
   server and `cpu_tests` (which links only `bkcore`) all agree: `src/core/Joystick.h`
   (the four joystick layouts + name↔bit helpers; `Gamepad::Standard` is just an alias

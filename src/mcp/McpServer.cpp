@@ -507,7 +507,8 @@ QJsonArray McpServer::toolDefs() const {
                   "delivered via vector 0274. "
                   "Games that poll the physical key-held bit (0177716, e.g. Digger's movement) only "
                   "register input WHILE HELD: use frames=N (press, run N frames, release) to drive "
-                  "them in one call, or hold=true plus a separate bk_run.",
+                  "them in one call, or hold=true plus a separate bk_run. The bit goes low only AFTER the "
+                  "keyboard interrupt (RC debounce, ~11 ms), so hold >= 2 frames.",
         schema({{"key", P("string", "Key name or a single character — the recommended form. "
                                   "Special: \"стоп\"/\"stop\" is the BK STOP key — not a KOI-7 code but a "
                                   "non-maskable interrupt through vector 4 (same as HALT/bus hang)")},
