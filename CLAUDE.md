@@ -335,7 +335,8 @@ Key cross-cutting facts to know before editing the CPU or screen:
   registers 0 → silence, TurboSound back to chip 1): INIT reaches the AY through contact А1
   «СБРОС» of the УП connector, GID does the same, and programs rely on it (INSULT's music-off
   routine 035204 starts with RESET). «Менестрель» (`src/core/Menestrel`, optional) = two 8253 timers at
-  1 MHz on 0177714 (GID/Multizvuk bit layout, write on the nWR edge, right timer on the inverted clock);
+  1 MHz on 0177714 (GID/Multizvuk bit layout, write on the nWR edge, right timer on the inverted clock;
+  card output RC: 7.5 kHz pole of the jack line, R51 crossfeed −30 dB, computed per 1 MHz tick);
   advanced in `Speaker::feed` even with sound off (mode «5» drives IRQ2 from it); its BMM ROM
   `menestrel_370.rom` fills the empty 0140000 socket (bk10f, or -01 with МСТД). Details in `docs/sound.md`.
 - **Interrupt gating**: reset PSW is `0340` (priority 7, masked) so the monitor ROM

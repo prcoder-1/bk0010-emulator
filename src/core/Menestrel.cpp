@@ -1,6 +1,22 @@
 #include "Menestrel.h"
 
+#include <cmath>
+
 namespace bk {
+
+namespace {
+// Выходная цепь платы («Мультизвук»): голоса таймера — через 18 кОм в узел (Нортон: ток
+// сумма/18к, 6 кОм на сторону), узлы сторон связаны R51 = 6 кОм, через 22 мкФ — на линию
+// гнезда: C5/C6 0,1 мкФ + Covox C1/C2 10 нФ, R52/R53 1,5 кОм, микшер AY. Полюс линии —
+// тот же 7,5 кГц, что снят с записи для AY (Ay8910 kOutCutHz): G0 = 2π·f·C ≈ 1/190 Ом.
+// Синфазная часть — с этим полюсом; разностная ещё нагружена R51 (2/6к).
+constexpr double kC = 0.11e-6;
+constexpr double kG0 = 2.0 * M_PI * 7500.0 * kC;
+constexpr double kGd = kG0 + 2.0 / 6000.0;
+constexpr double kDiffGain = kG0 / kGd;       // ≈ 0,94: перетекание через R51 ≈ −30 дБ
+const double kAs = 1.0 - std::exp(-kG0 / kC / Menestrel::CLOCK_HZ);
+const double kAd = 1.0 - std::exp(-kGd / kC / Menestrel::CLOCK_HZ);
+}
 
 void Pit8253::reset() {
     for (auto& c : c_) c = Ctr{};
@@ -141,6 +157,7 @@ void Menestrel::reset() {
     data_ = 0;
     wrPrev_ = true; gatePrev_ = false; irq_ = false; out2Prev_ = false;
     phase_ = 0.0; accL_ = accR_ = 0.0; accN_ = 0; lastL_ = lastR_ = 0.0;
+    lpS_ = lpD_ = 0.0;
 }
 
 void Menestrel::write(uint16_t port) {
@@ -171,8 +188,11 @@ void Menestrel::tick() {
     if (o2 && !out2Prev_) irq_ = true;
     out2Prev_ = o2;
     for (int i = 0; i < 3; ++i) if (i != 2 || !five_) sr += r_.out(i) ? 1.0 : 0.0;
-    accL_ += sl / 3.0;
-    accR_ += sr / 3.0;
+    const double s = (sl + sr) / 6.0, d = (sl - sr) / 6.0;
+    lpS_ += (s - lpS_) * kAs;
+    lpD_ += (d * kDiffGain - lpD_) * kAd;
+    accL_ += lpS_ + lpD_;
+    accR_ += lpS_ - lpD_;
     ++accN_;
 }
 
