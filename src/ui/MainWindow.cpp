@@ -308,6 +308,12 @@ MainWindow::MainWindow(const QString& romDir, bk::MachineChoice choice, bk::Mach
     covoxAction_ = mach->addAction("&Covox — ЦАП на порту 0177714");
     covoxAction_->setCheckable(true);
     connect(covoxAction_, &QAction::toggled, this, [this](bool on) { setCovox(on); });
+    menAction_ = mach->addAction("«&Менестрель» — два КР580ВИ53 на порту 0177714");
+    menAction_->setCheckable(true);
+    connect(menAction_, &QAction::toggled, this, [this](bool on) { setMenestrel(on); });
+    menFiveAction_ = mach->addAction("«Менестрель»: режим «5» — часы (прерывание 0100)");
+    menFiveAction_->setCheckable(true);
+    connect(menFiveAction_, &QAction::toggled, this, [this](bool on) { setMenestrelFive(on); });
     mach->addSeparator();
     // Джойстик: геймпад через SDL2, порт 0177714. Раскладка выбирается — у БК их две
     // (несовместимые). Если геймпад подключён — покажем его имя в подменю.
@@ -1452,6 +1458,13 @@ void MainWindow::syncMachineMenu() {
     ayAction_->setChecked(board_->ay());
     ay2Action_->setChecked(board_->ay2());
     covoxAction_->setChecked(board_->covox());
+    if (menAction_) {
+        QSignalBlocker bm(menAction_), bf(menFiveAction_);
+        menAction_->setChecked(board_->menestrel());
+        menFiveAction_->setChecked(board_->menestrelFive());
+        menFiveAction_->setEnabled(board_->menestrel());
+        covoxAction_->setEnabled(!board_->menestrel());   // на «Мультизвуке» — или-или (SW2)
+    }
     smkAction_->setChecked(board_->smk512());
     smkAction_->setEnabled(!board_->azbk());
     if (azAction_) {
@@ -1508,6 +1521,11 @@ void MainWindow::applySoundSettings(int ayOverride, int ay2Override, int covoxOv
     board_->setAy(pick(ayOverride, "ay"));
     board_->setAy2(pick(ay2Override, "ay2_"));
     board_->setCovox(pick(covoxOverride, "covox"));
+    auto pickOff = [&](int ovr, const char* base) {
+        return ovr >= 0 ? ovr > 0 : QSettings().value(soundKey(base), false).toBool();
+    };
+    board_->setMenestrel(pickOff(menOverride_, "menestrel"));
+    board_->setMenestrelFive(pickOff(menFiveOverride_, "menestrel5_"));
 }
 
 void MainWindow::setAy(bool on) {
@@ -1520,6 +1538,24 @@ void MainWindow::setAy2(bool on) {
     board_->setAy2(on);
     QSettings().setValue(soundKey("ay2_"), on);
     status_->setText(on ? "Второй AY подключён (плата «2AY»: TurboSound и «Грифон»)" : "Второй AY снят");
+}
+
+void MainWindow::setMenestrel(bool on, bool save) {
+    board_->setMenestrel(on);
+    if (save) QSettings().setValue(soundKey("menestrel"), on); else menOverride_ = on;
+    syncMachineMenu();
+    status_->setText(on ? QString("«Менестрель» подключён к порту 0177714 (Covox снят с порта)%1")
+                              .arg(board_->bk11() || !board_->focalRoms()
+                                       ? "; ПЗУ БММ — только в розетку 0140000 БК-0010 или блока МСТД" : "")
+                        : QString("«Менестрель» снят"));
+}
+
+void MainWindow::setMenestrelFive(bool on, bool save) {
+    board_->setMenestrelFive(on);
+    if (save) QSettings().setValue(soundKey("menestrel5_"), on); else menFiveOverride_ = on;
+    syncMachineMenu();
+    status_->setText(on ? "«Менестрель», режим «5»: шестой голос — таймер, прерывание по вектору 0100"
+                        : "«Менестрель», режим «6»: шесть голосов");
 }
 
 void MainWindow::setCovox(bool on) {

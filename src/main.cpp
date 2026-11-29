@@ -87,6 +87,7 @@ struct CliOptions {
     bk::MachineChoice machineChoice = bk::MachineChoice::Auto;
     bk::Machine machine = bk::Machine::Bk0011m;
     int  ay = -1, ay2 = -1, covox = -1;   // звук на 0177714
+    int  menestrel = -1, menestrelFive = -1;   // «Менестрель» и его режим «5»
     int  smk = -1;                        // блок расширения памяти СМК-512
     // Контроллер AZБК: -1 — не задан (GUI — настройка, иначе нет), карта SD (по умолчанию
     // <ПЗУ>/azbk), диски AZn поверх AZ.INI, запись в образы, доработка 037 (БК-0010).
@@ -131,6 +132,7 @@ struct CliOptions {
         bk::Board::Setup st;
         st.machine = machine;
         st.ay = ay; st.ay2 = ay2; st.covox = covox;
+        st.menestrel = menestrel > 0; st.menestrelFive = menestrelFive > 0;
         st.scanline = scanline;
         st.gigascreen = gigascreen != 0;
         // По умолчанию плата стоит; у БК-0010 1985 года её нет — она закрыла бы Фокал.
@@ -213,6 +215,10 @@ static int parseArgs(const QStringList& args, CliOptions& o) {
         else if (a == "--no-2ay") o.ay2 = 0;
         else if (a == "--covox") o.covox = 1;
         else if (a == "--no-covox") o.covox = 0;
+        else if (a == "--menestrel") o.menestrel = 1;
+        else if (a == "--no-menestrel") o.menestrel = 0;
+        else if (a == "--menestrel5") { o.menestrel = 1; o.menestrelFive = 1; }
+        else if (a == "--menestrel6") o.menestrelFive = 0;
         else if (a == "--az") o.az = 1;
         else if (a == "--no-az") o.az = 0;
         else if (a == "--az-sd" && hasVal) o.azSd = args[++i];
@@ -734,6 +740,10 @@ static void printHelp(const char* prog) {
         "  --2ay, --no-2ay        второй AY — плата «2AY», выбор чипа по TurboSound и\n"
         "                         «Грифону» (по умолчанию: на БК-0011М вкл, на БК-0010 выкл)\n"
         "  --covox, --no-covox    Covox — ЦАП на порту 0177714 (то же по умолчанию)\n"
+        "  --menestrel, --no-menestrel  «Менестрель» — два таймера КР580ВИ53 на 0177714\n"
+        "                         (по умолчанию выкл; Covox тогда снят с порта). ПЗУ БММ\n"
+        "                         menestrel_370.rom встаёт в 0140000 на bk10f и с --mstd\n"
+        "  --menestrel5, --menestrel6  режим «5» (шестой голос — часы, прерывание 0100) / «6»\n"
         "  --smk, --no-smk        блок расширения памяти СМК-512 (512 Кбайт; по умолчанию вкл,\n"
         "                         у БК-0010 — выкл)\n"
         "  --mouse, --no-mouse    мышь «Марсианка» (УВК-01) на порту 0177714: в GUI — от мыши\n"
@@ -922,6 +932,8 @@ int main(int argc, char** argv) {
     if (!o.diskB.isEmpty()) w.insertDiskAndBoot(o.diskB, 1);
     if (!o.tape.isEmpty()) w.insertTape(o.tape, o.tapePlay, o.tapeRemote ? 1 : -1);
     if (o.mouse >= 0) w.setMarsMouse(o.mouse > 0, false);
+    if (o.menestrel >= 0) w.setMenestrel(o.menestrel > 0, false);
+    if (o.menestrelFive >= 0) w.setMenestrelFive(o.menestrelFive > 0, false);
     w.setHddWritable(o.hddRw);
     w.setHddController(o.hddCtl);
     if (!o.video.isEmpty()) w.startVideo(o.video, o.videoCodec, o.videoAspect, o.videoAudio);

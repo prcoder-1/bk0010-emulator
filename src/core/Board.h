@@ -234,6 +234,7 @@ public:
     struct Setup {
         Machine machine = Machine::Bk0011m;
         int  ay = -1, ay2 = -1, covox = -1, scanline = -1;
+        bool menestrel = false, menestrelFive = false;   // «Менестрель», режим «5»
         bool smk = true, mstd = false, arb037 = true;
         bool gigascreen = true;                      // смешивание кадров (GigaScreen)
         bool mouse = false;                          // мышь «Марсианка» на 0177714
@@ -320,12 +321,21 @@ public:
     // регистры платы, и протокол AY их не глушит — ЦАП держит последний (ПЛИС 19H15).
     void setCovox(bool on);
     bool covox() const { return covoxOn_; }
-    bool portCovox() const { return azOn_ ? !az_.legacyCovoxOff() : covoxOn_; }
+    bool portCovox() const { return azOn_ ? !az_.legacyCovoxOff() : covoxOn_ && !menOn_; }
     enum class CovoxMode { Off, Idle, AyMuted, PortInput, Active };
     CovoxMode covoxMode() const { return portCovox() ? covoxMode_ : CovoxMode::Off; }
     uint8_t covoxSample() const { return covoxL_; }      // младший байт регистра порта (левый ЦАП)
     uint8_t covoxSampleR() const { return covoxH_; }     // старший байт (правый ЦАП в стерео)
     bool    covoxStereo() const { return covoxStereo_; } // стерео Covox: в порт идут только слова
+    // «Менестрель» — два таймера КР580ВИ53 на порту 0177714 (docs/sound.md). С Covox
+    // взаимоисключающий (на «Мультизвуке» — переключатель SW2): включённый, он забирает
+    // порт себе. ПЗУ БММ (menestrel_370.rom) встаёт в пустую розетку 0140000 — на БК-0010
+    // и на БК-0010-01 с блоком МСТД. Режим «5»: OUT2 правого таймера — на ПРТ (вектор 0100).
+    void setMenestrel(bool on);
+    bool menestrel() const { return menOn_; }
+    void setMenestrelFive(bool on) { menestrel_.setFive(on); }
+    bool menestrelFive() const { return menestrel_.five(); }
+    const Menestrel& menestrelDev() const { return menestrel_; }
     const Ay8910& ayChip(int chip = 0) const { return chip ? ay2_ : ay_; }
     Ay8910&       ayChip(int chip = 0)       { return chip ? ay2_ : ay_; }
     bool ay() const { return ayOn_; }
@@ -849,6 +859,8 @@ private:
         sound_.setAy(ayOn_ ? &ay_ : nullptr);
         sound_.setAy2(ayOn_ && ay2On_ && (ay2Seen_ || azOn_) ? &ay2_ : nullptr);
     }
+    Menestrel menestrel_;
+    bool    menOn_ = false;
     // Covox на 0177714.
     bool    covoxOn_ = false;
     CovoxMode covoxMode_ = CovoxMode::Idle;

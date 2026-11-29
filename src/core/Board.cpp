@@ -393,6 +393,8 @@ void Board::advanceDevices(int t) {
     if (scanlineRender_) renderRasterTo(vp037_.fieldLine(), 0);
     totalTicks_ += static_cast<uint64_t>(t);
     sound_.feed(speaker_, t);
+    // «Менестрель» в режиме «5»: фронт OUT2 правого таймера — запрос на ПРТ (IRQ2, 0100).
+    if (menOn_ && menestrel_.takeIrq() && menestrel_.five()) irqFramePending_ = true;
     if (azOn_) az_.advance(t);
     // Вращение диска. Микросхема 1801ВП1-128 формирует слово за 64 мкс (192 такта
     // при 3 МГц), и драйвер обязан успевать за этим темпом по флагу TR. Крутим
@@ -666,7 +668,10 @@ bool Board::loadRoms(const std::string& romDir) {
         // 0140000 микросхемы нет — чтение оттуда зависает (вектор 4), как и без Бейсика.
         mem_.loadRomFile(0120000, (romDir + "/bk10_018_focal.rom").c_str(), 8192);
         mem_.loadRomFile(0160000, (romDir + "/bk10_019_mstd.rom").c_str(), 8064);
-        mem_.setAbsent10(1u << 6);
+        // ПЗУ БММ «Менестреля» — в пустую розетку 0140000 (РЭ: «отсек пользователя» БК-0010,
+        // блок МСТД БК-0010-01). Без файла розетка остаётся пустой.
+        const bool bmm = menOn_ && mem_.loadRomFile(0140000, (romDir + "/menestrel_370.rom").c_str(), 8192);
+        mem_.setAbsent10(bmm ? 0 : 1u << 6);
     } else {
         // BASIC is optional for running games but harmless; load if present.
         mem_.loadRomFile(ADDR_ROM_BASIC, (romDir + "/basic10.rom").c_str(), 24576);
@@ -771,6 +776,7 @@ void Board::reset() {
     ay_.reset(); ay2_.reset();
     ay2Seen_ = false; aySel_ = 1; tsChip_ = 0;
     syncSound();
+    menestrel_.reset();
     covoxHist_ = 0; covoxN_ = 0; covoxL_ = covoxH_ = 0200; covoxStereo_ = false;
     covoxMode_ = CovoxMode::Idle;
     portReadAt_ = 0;
@@ -1133,6 +1139,8 @@ bool Board::powerOn(const Setup& s, const std::string& romDir) {
     if (s.ay >= 0) setAy(s.ay != 0);
     if (s.ay2 >= 0) setAy2(s.ay2 != 0);
     if (s.covox >= 0) setCovox(s.covox != 0);
+    setMenestrel(s.menestrel);
+    setMenestrelFive(s.menestrelFive);
     setMstd(s.mstd);
     setArbitration(s.arb037);
     setCpuPhase(s.cpuPhase);
@@ -1497,6 +1505,9 @@ void Board::saveStateExt(std::vector<uint8_t>& out) const {
     // Остаток задержки разряда 6 0177716 после нажатия (0 — бит уже установился).
     const uint64_t keyBit = keyBitAt_ > totalTicks_ ? keyBitAt_ - totalTicks_ : 0;
     put(&keyBit, sizeof keyBit);
+    // «Менестрель»: 1 — вставлен, 2 — режим «5»; затем таймеры.
+    put8((menOn_ ? 1 : 0) | (menestrel_.five() ? 2 : 0));
+    if (menOn_) menestrel_.save(p);
     auto tail = [&](const char* tag, const std::vector<uint8_t>& body) {
         const uint32_t len = static_cast<uint32_t>(body.size());
         out.insert(out.end(), tag, tag + 4);
@@ -1616,6 +1627,12 @@ void Board::loadBkx1(const std::vector<uint8_t>& in, size_t off, size_t end) {
     }
     uint64_t keyBit = 0;
     if (get(&keyBit, sizeof keyBit)) keyBitAt_ = totalTicks_ + keyBit;
+    uint8_t men = 0;
+    get(&men, 1);                            // нет поля — старый снимок, «Менестреля» нет
+    setMenestrel(men & 1);
+    setMenestrelFive(men & 2);
+    uint8_t ms[Menestrel::STATE_SIZE];
+    if ((men & 1) && get(ms, sizeof ms)) menestrel_.load(ms);
 }
 
 bool Board::saveState(const std::string& path) {
@@ -2464,6 +2481,16 @@ void Board::setAy2(bool on) {
     syncSound();
 }
 
+void Board::setMenestrel(bool on) {
+    if (on != menOn_) {
+        menOn_ = on;
+        menestrel_.reset();
+        sound_.setMenestrel(on ? &menestrel_ : nullptr);
+        if (covoxOn_) setCovox(true);       // Covox теряет порт (или получает назад) — с нуля
+        if (focalRoms() && !romDir_.empty()) loadRoms(romDir_);
+    }
+}
+
 void Board::setCovox(bool on) {
     covoxOn_ = on;
     covoxHist_ = 0; covoxN_ = 0; covoxL_ = covoxH_ = 0200; covoxStereo_ = false;
@@ -2620,6 +2647,10 @@ bool Board::ioWrite(uint16_t addrIn, uint16_t value, bool isByte) {
             // нечётному адресу приходит в старший байт, младший тогда 0 → данные 0377.
             ayWrite(value, wide, isByte);
         }
+        // «Менестрель»: запись — по фронту nWR (разряд 12). Только слова: байт данных AY
+        // (старший байт 0 → nWR = 1) записал бы в таймеры номер регистра AY из прошлого
+        // слова; на карте «Менестрель» стоит на месте Covox, а тот байты в стерео не берёт.
+        if (menOn_ && !isByte) menestrel_.write(wide);
         if (portCovox())
             covoxWrite(wide, isByte, (addrIn & 1) != 0, ayOn_ && ay2On_ && !isByte && turboSelect(value));
         return true;

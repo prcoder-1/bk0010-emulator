@@ -66,7 +66,8 @@ the СМК-512 or the «Самара» controller, `docs/hdd.md`),
 `--machine auto|bk10|bk10f|bk11m` (`--bk10`, `--bk10f`, `--bk11m`; default auto), `--mstd` (МСТД block: on the
 -01 FOCAL+tests instead of BASIC, on the 11M the test ROM), `--az` / `--az-sd <dir>` /
 `--az-unit N=<img>` / `--az-rw` / `--az-037` / `--az-nomon` / `--az-net tap:IF|macvtap:IF|/dev/tapN` (AZБК controller, `docs/azbk.md`), `--ay` / `--no-ay` (AY-3-8910 on 0177714; default on
-for 11M), `--2ay` / `--no-2ay` and `--covox` / `--no-covox` (second AY and Covox, default on for 11M), `--no-scanline` (11M renders per scanline by default),
+for 11M), `--2ay` / `--no-2ay` and `--covox` / `--no-covox` (second AY and Covox, default on for 11M),
+`--menestrel` / `--menestrel5` («Менестрель»: two КР580ВИ53 on 0177714, takes the port from Covox; mode «5» = clock IRQ 0100; default off), `--no-scanline` (11M renders per scanline by default),
 `--video <file.avi|.mp4>` / `--video-codec zmbv|h264` (default: by extension) / `--video-size 1024x768|512x256` /
 `--video-audio` / `--no-video-audio` (screen capture with sound, GUI and headless, `docs/video.md`),
 `--tape <file.wav>` / `--tape-play` / `--tape-remote` (cassette in the tape recorder) and
@@ -333,7 +334,10 @@ Key cross-cutting facts to know before editing the CPU or screen:
   PLIS keeps 4 writes including them and would click too — deliberate deviation, docs/sound.md). The `RESET` instruction resets both AYs (all
   registers 0 → silence, TurboSound back to chip 1): INIT reaches the AY through contact А1
   «СБРОС» of the УП connector, GID does the same, and programs rely on it (INSULT's music-off
-  routine 035204 starts with RESET). Details in `docs/sound.md`.
+  routine 035204 starts with RESET). «Менестрель» (`src/core/Menestrel`, optional) = two 8253 timers at
+  1 MHz on 0177714 (GID/Multizvuk bit layout, write on the nWR edge, right timer on the inverted clock);
+  advanced in `Speaker::feed` even with sound off (mode «5» drives IRQ2 from it); its BMM ROM
+  `menestrel_370.rom` fills the empty 0140000 socket (bk10f, or -01 with МСТД). Details in `docs/sound.md`.
 - **Interrupt gating**: reset PSW is `0340` (priority 7, masked) so the monitor ROM
   can install its vectors before an IRQ fires — do not reset to 0, games will
   jump to an unset vector and HALT. `Board::deliverFrameInterrupts` also refuses to

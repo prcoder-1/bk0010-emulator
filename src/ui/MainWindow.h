@@ -110,6 +110,10 @@ public:
     void setAy(bool on);                // звуковой сопроцессор AY-3-8910 на 0177714
     void setAy2(bool on);               // второй AY (плата «2AY»: TurboSound / «Грифон»)
     void setCovox(bool on);             // Covox — ЦАП на 0177714
+    // «Менестрель» (два КР580ВИ53 на 0177714) и его режим «5» (часы: прерывание 0100).
+    // save = false — ключ командной строки, на один запуск.
+    void setMenestrel(bool on, bool save = true);
+    void setMenestrelFive(bool on, bool save = true);
     // Построчная отрисовка: -1 — по машине (БК-0011М — вкл), 0/1 — принудительно.
     void setScanlineOverride(int v) { scanlineOverride_ = v; applyScanline(); }
     // GigaScreen (смешивание чередующихся кадров): -1 — настройка, 0/1 — на этот запуск.
@@ -229,6 +233,9 @@ private:
     QAction* ayAction_ = nullptr;          // галка «AY-3-8910»
     QAction* ay2Action_ = nullptr;         // галка «второй AY»
     QAction* covoxAction_ = nullptr;       // галка «Covox»
+    QAction* menAction_ = nullptr;         // галка «Менестрель»
+    QAction* menFiveAction_ = nullptr;     // галка «Менестрель: режим 5»
+    int  menOverride_ = -1, menFiveOverride_ = -1;   // ключи --menestrel / --menestrel5
     // Ключи настроек звука — свои у каждой машины; по умолчанию всё включено на 11М.
     QString soundKey(const char* base) const { return QString(base) + ((board_ && board_->bk11()) ? "11m" : "10"); }
     void applySoundSettings(int ayOverride = -1, int ay2Override = -1, int covoxOverride = -1);

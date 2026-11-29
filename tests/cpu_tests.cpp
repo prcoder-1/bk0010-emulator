@@ -19,6 +19,7 @@
 #include "NetPort.h"
 #include "Tape.h"
 #include "MarsMouse.h"
+#include "Menestrel.h"
 #ifdef BK_HAVE_FFMPEG
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -37,6 +38,7 @@ extern "C" {
 #include <cstring>
 #include <string>
 #include <vector>
+#include <memory>
 #include <filesystem>
 #include <csignal>
 #include <unistd.h>
@@ -4213,6 +4215,94 @@ int main(int argc, char** argv) {
         CHECK(!lv.empty() && std::lround(lv.back() * 32768) == -1, "AZ/Covox: отсчёт 16 бит со знаком");
         uint16_t v = 0;
         CHECK(!c.mpiRead(0177176, v) && !c.mpiWrite(0177176, 0, false), "AZ/Covox: 0177176 (бывший OPL2) не отвечает");
+    }
+
+    SECTION("Менестрель: два КР580ВИ53 на 0177714")
+    {
+        // Запись как в ПЗУ БММ (подпрограмма 157516): MOV ~(v^6000),@#177714 / CLR @#177714.
+        auto put = [](auto&& wr, uint16_t v) { wr(static_cast<uint16_t>(~(v ^ 06000))); wr(0); };
+        auto voice = [&](auto&& wr, int ch, uint16_t code) {
+            // Голос ch: левый таймер — чётные, правый — нечётные (таблица 157424 ПЗУ).
+            const uint16_t sel = (ch & 1) ? 04000 : 02000;
+            const uint16_t ctr = static_cast<uint16_t>((ch >> 1) << 8);
+            put(wr, static_cast<uint16_t>(0100000 | sel | 01400 | ((ch >> 1) << 6) | 066));  // режим 3, мл.+ст.
+            put(wr, static_cast<uint16_t>(0100000 | sel | ctr | (code & 0377)));
+            put(wr, static_cast<uint16_t>(0100000 | sel | ctr | (code >> 8)));
+        };
+        Menestrel men;
+        auto wr = [&](uint16_t w) { men.write(w); };
+        voice(wr, 0, 1000);     // 1 кГц влево
+        voice(wr, 1, 400);      // 2,5 кГц вправо
+        int el = 0, er = 0; bool hl = false, hr = false;
+        for (int i = 0; i < 44100; ++i) {
+            men.advance(1.0 / 44100);
+            double l, r;
+            men.takeSampleLR(l, r);
+            const bool nl = l > 0.83, nr = r > 0.83;   // два молчащих счётчика держат 2/3
+            el += nl && !hl; er += nr && !hr; hl = nl; hr = nr;
+        }
+        CHECK(el >= 995 && el <= 1005 && er >= 2490 && er <= 2510,
+              "Менестрель: код частоты = 1000000 / частота, голос 0 — левый, 1 — правый");
+        CHECK(men.pit(0).mode(0) == 3 && men.pit(0).reload(0) == 1000 && men.pit(1).reload(0) == 400,
+              "Менестрель: управляющее слово и счёт по фронту nWR (разряд 12)");
+
+        // ПЗУ БММ в пустой розетке 0140000 БК-0010; его подпрограммы играют ноту.
+        auto bp = std::make_unique<Board>();   // в куче: кадр main и так велик
+        Board& b = *bp;
+        b.setMachine(Machine::Bk0010Focal);
+        b.setMenestrel(true);
+        b.loadRoms(BK_DEFAULT_ROM_DIR);
+        b.reset();
+        Memory& m = b.memory();
+        CHECK(m.peekWord(0140000) == 0104014, "Менестрель: ПЗУ БММ (370) в 0140000 БК-0010");
+        // JSR PC,@#157244 (инициализация) / CLR R1 / MOV #1750,R5 / JSR PC,@#157360 / BR .
+        const uint16_t prog[] = {004737, 0157244, 005001, 012705, 01750, 004737, 0157360, 000777};
+        for (int i = 0; i < 8; ++i) m.pokeWord(01000 + 2 * i, prog[i]);
+        b.cpu().reset(01000, 0340); b.cpu().r[6] = 01000;
+        CHECK(b.runUntil(01016, 100000) && b.menestrelDev().pit(0).mode(0) == 3
+              && b.menestrelDev().pit(0).reload(0) == 01750 && b.menestrelDev().pit(0).running(0),
+              "Менестрель: подпрограмма ПЗУ 157360 (R1 — голос × 2, R5 — код) ставит голос 0 на 1 кГц");
+        b.setAy(true);
+        for (int r = 0; r < 14; ++r) {                    // AY: слово — ~рег, байт — ~данные
+            m.writeWord(0177714, static_cast<uint16_t>(0177400 | (~r & 0377)));
+            m.writeByte(0177714, static_cast<uint8_t>(~(r * 3)));
+        }
+        CHECK(b.menestrelDev().pit(0).reload(0) == 01750 && b.menestrelDev().pit(1).reload(0) == 0
+              && b.ayChip().regs()[5] == 15, "Менестрель: протокол AY (слово/байт) таймеры не задевает");
+        std::vector<uint8_t> st;
+        b.saveStateMem(st);
+        auto cp = std::make_unique<Board>();
+        Board& c = *cp; c.loadRoms(BK_DEFAULT_ROM_DIR);
+        CHECK(c.loadStateMem(st) && c.menestrel() && c.menestrelDev().pit(0).reload(0) == 01750
+              && c.menestrelDev().pit(0).running(0), "Менестрель: таймеры в снимке (BKX1)");
+        auto dp = std::make_unique<Board>();
+        Board& d = *dp;
+        d.setMenestrel(false);
+        d.loadRoms(BK_DEFAULT_ROM_DIR);
+        d.reset();
+        CHECK(d.memory().peekWord(0120000) != 0 && !d.menestrel(), "Менестрель: по умолчанию не вставлен");
+
+        // Режим «5»: OUT2 правого таймера — прерывание по вектору 0100 (часы БММ).
+        for (const bool five : {true, false}) {
+            auto ep = std::make_unique<Board>();
+            Board& e = *ep;
+            e.setMachine(Machine::Bk0010Focal);
+            e.setMenestrel(true);
+            e.setMenestrelFive(five);
+            e.reset();
+            Memory& em = e.memory();
+            em.pokeWord(0100, 03000); em.pokeWord(0102, 0340);
+            const uint16_t isr[] = {005237, 02000, 000002};          // INC @#2000 / RTI
+            for (int i = 0; i < 3; ++i) em.pokeWord(03000 + 2 * i, isr[i]);
+            em.pokeWord(01000, 000001); em.pokeWord(01002, 000776);  // WAIT / BR .-2
+            em.pokeWord(02000, 0);
+            voice([&](uint16_t w) { em.writeWord(0177714, w); }, 5, 10000);   // 100 Гц
+            e.cpu().reset(01000, 0); e.cpu().r[6] = 01000;
+            for (int i = 0; i < 49; ++i) e.runFrame();               // ~1 с
+            const int n = em.peekWord(02000);
+            if (five) CHECK(n >= 97 && n <= 103, "Менестрель: режим «5» — 100 прерываний 0100 в секунду");
+            else      CHECK(n == 0, "Менестрель: режим «6» — прерываний нет");
+        }
     }
 
     SECTION("AZБК: переключатель AY-3-8910 / YM2149 (0177212, разряд 3)")

@@ -141,6 +141,21 @@ static const char* covoxModeName(bk::Board::CovoxMode m, bool az) {
     return "";
 }
 
+// «Менестрель»: по каждому таймеру режим и код счётчиков (код = 1000000 / частота).
+QString McpServer::menestrelState() const {
+    const bk::Menestrel& m = board_.menestrelDev();
+    QString s = QString("\n  Менестрель режим «%1»").arg(m.five() ? 5 : 6);
+    for (int t = 0; t < 2; ++t) {
+        const bk::Pit8253& p = m.pit(t);
+        s += QString("\n    %1 (GATE %2):").arg(t ? "правый" : "левый ").arg(p.gate() ? 1 : 0);
+        for (int c = 0; c < 3; ++c)
+            s += p.running(c) ? QString("  сч%1 реж%2 код %3 (%4 Гц)").arg(c).arg(p.mode(c)).arg(oct6(p.reload(c)))
+                                    .arg(1000000.0 / (p.reload(c) ? p.reload(c) : 65536), 0, 'f', 1)
+                              : QString("  сч%1 —").arg(c);
+    }
+    return s;
+}
+
 QString McpServer::machineText() {
     const bool b11 = board_.bk11();
     QString s = QString("Машина: %1 (выбор: %10), ЦП %2 МГц, кадр %3 тактов (%4 Гц). AY-3-8910 %5, "
@@ -153,6 +168,9 @@ QString McpServer::machineText() {
         .arg(board_.ay2() ? "вкл" : "выкл").arg(board_.covox() ? "вкл" : "выкл")
         .arg(choice_ == bk::MachineChoice::Auto ? QString("auto — по программе")
                                                 : QString::fromLatin1(bk::Board::machineChoiceName(choice_)));
+    if (board_.menestrel())
+        s += QString(" «Менестрель» вкл, режим «%1»%2.").arg(board_.menestrelFive() ? 5 : 6)
+                 .arg(board_.memory().peekWord(0140000) == 0104014 ? ", ПЗУ БММ в 0140000" : "");
     if (board_.diskAttached(0)) s += QString(" Дискета A: %1.").arg(QString::fromStdString(board_.diskPath(0)));
     for (int u = 0; u < bk::Ide::DRIVES; ++u)
         if (board_.hddAttached(u))
@@ -423,6 +441,8 @@ QJsonArray McpServer::toolDefs() const {
                 {"ay", P("boolean", "AY-3-8910 on 0177714 on/off (default: keep)")},
                 {"ay2", P("boolean", "Second AY (\"2AY\" board: TurboSound and Gryphon chip select) on/off (default: keep)")},
                 {"covox", P("boolean", "Covox DAC on 0177714 on/off (default: keep)")},
+                {"menestrel", P("boolean", "«Менестрель» (two КР580ВИ53 timers, 6 voices, on 0177714; takes the port from the Covox) on/off; its ROM menestrel_370.rom goes to 0140000 on bk10f or bk10 with МСТД (default: keep, initially off)")},
+                {"menestrel5", P("boolean", "«Менестрель» switch in position «5»: the right timer's OUT2 raises IRQ2 (vector 0100, the ROM's clock) instead of sounding (default: keep, initially «6»)")},
                 {"cpu_phase", P("integer", "CPU clock phase vs the 037 window, 0 or 1 (default: keep)")},
                 {"smk", P("boolean", "СМК-512 memory board on/off (default: keep)")},
                 {"disk", P("string", "Floppy image (.bkd/.img) to insert into drive 0 and boot; \"\" = eject (default: keep)")},
@@ -454,6 +474,7 @@ QJsonArray McpServer::toolDefs() const {
                 {"ay", P("boolean", "AY-3-8910 on 0177714 on/off (default: the machine's default when switching, else keep)")},
                 {"ay2", P("boolean", "Second AY (\"2AY\") on/off (default: the machine's default when switching, else keep)")},
                 {"covox", P("boolean", "Covox DAC on 0177714 on/off (default: the machine's default when switching, else keep)")},
+                {"menestrel", P("boolean", "«Менестрель» on 0177714 on/off (default: keep)")},
                 {"frames", P("integer", "Run this many frames after switching (default 0)")}})));
     t.append(tool("bk_run", "Run frames (with the frame interrupt on bk11m) until a breakpoint, HALT, or the frame "
                   "limit. `input` scripts keyboard/joystick over time, so a whole control sequence "
@@ -1179,6 +1200,8 @@ QJsonObject McpServer::tool_bk_machine(const QJsonObject& args) {
     if (args.contains("ay")) board_.setAy(args.value("ay").toBool());
     if (args.contains("ay2")) board_.setAy2(args.value("ay2").toBool());
     if (args.contains("covox")) board_.setCovox(args.value("covox").toBool());
+    if (args.contains("menestrel")) board_.setMenestrel(args.value("menestrel").toBool());
+    if (args.contains("menestrel5")) board_.setMenestrelFive(args.value("menestrel5").toBool());
     RunOutcome r;
     const int frames = args.value("frames").toInt(0);
     if (frames > 0) r = runFrames(frames);
@@ -1197,6 +1220,8 @@ QJsonObject McpServer::tool_bk_reset(const QJsonObject& args) {
     if (args.contains("ay")) board_.setAy(args.value("ay").toBool());
     if (args.contains("ay2")) board_.setAy2(args.value("ay2").toBool());
     if (args.contains("covox")) board_.setCovox(args.value("covox").toBool());
+    if (args.contains("menestrel")) board_.setMenestrel(args.value("menestrel").toBool());
+    if (args.contains("menestrel5")) board_.setMenestrelFive(args.value("menestrel5").toBool());
     if (args.contains("cpu_phase")) board_.setCpuPhase(args.value("cpu_phase").toInt());
     if (args.contains("smk")) {
         // Повторное включение — как установка платы в выключенную машину: ДОЗУ с нуля
@@ -2526,6 +2551,7 @@ QJsonObject McpServer::tool_bk_io_state(const QJsonObject& args) {
                             .arg(board_.covoxStereo()
                                      ? QString("стерео: левый %1, правый %2").arg(oct6(board_.covoxSample()), oct6(board_.covoxSampleR()))
                                      : QString("моно (в оба канала): отсчёт %1").arg(oct6(board_.covoxSample()))) : QString())
+    + (board_.menestrel() ? menestrelState() : QString())
     + (board_.diskControllerOn() ? fddState() : QString())
     + (board_.ide().any() ? hddState() : QString())
     + ((board_.diskControllerOn() && args.value("fdd_log").toBool())

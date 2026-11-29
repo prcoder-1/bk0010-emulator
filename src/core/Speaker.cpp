@@ -16,7 +16,15 @@ static const double kLevelPct[8] = {0.00, 0.15, 0.30, 0.40, 0.70, 0.80, 0.94, 1.
 
 void Speaker::feed(int level, int ticks) {
     level &= 7;
-    if ((!enabled_ && !capture_) || ticks <= 0) { level_ = level; return; }
+    if ((!enabled_ && !capture_) || ticks <= 0) {
+        level_ = level;
+        if (men_ && ticks > 0) {
+            double l, r;
+            men_->advance(static_cast<double>(ticks) / cpuFreq_);
+            men_->takeSampleLR(l, r);    // накопленное — в никуда
+        }
+        return;
+    }
     level_ = level;
     // Number of output samples covered by these CPU ticks.
     const double samplesPerTick = static_cast<double>(sampleRate_) / cpuFreq_;
@@ -45,6 +53,7 @@ void Speaker::feed(int level, int ticks) {
         filtered_ += (target - filtered_) * a;
         if (ay_) ay_->advance(take / sampleRate_);
         if (ay_ && ay2_) ay2_->advance(take / sampleRate_);
+        if (men_) men_->advance(take / sampleRate_);
         if (covox_) { covoxAccL_ += covoxL_ * take; covoxAccR_ += covoxR_ * take; }
         if (az_) { azAccL_ += azL_ * take; azAccR_ += azR_ * take; }
         acc_  += take;
@@ -81,6 +90,16 @@ void Speaker::feed(int level, int ticks) {
             covoxDcR_ += (cr - covoxDcR_) * dcRc;
             l += cl - covoxDcL_;
             r += cr - covoxDcR_;
+        }
+        if (men_) {
+            // Три голоса канала на полную — размах 30000 (один голос — треть).
+            double ml, mr;
+            men_->takeSampleLR(ml, mr);
+            ml *= 30000.0; mr *= 30000.0;
+            menDcL_ += (ml - menDcL_) * dcRc;
+            menDcR_ += (mr - menDcR_) * dcRc;
+            l += ml - menDcL_;
+            r += mr - menDcR_;
         }
         if (az_) {
             const double cl = azAccL_ * 16000.0, cr = azAccR_ * 16000.0;
