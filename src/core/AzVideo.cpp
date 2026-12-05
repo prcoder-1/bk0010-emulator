@@ -97,7 +97,7 @@ const uint32_t* Azbk::renderNow() {
     srcLine_ = 0; rep_ = 0;
     for (int y = 0; y < VGA_H; ++y) {
         if (rep_ == 0) {
-            if (smallScreen_ && srcLine_ >= 192) std::fill(std::begin(lineBuf_), std::end(lineBuf_), 0xff000000u);
+            if (smallScreen_ && y >= 192) std::fill(std::begin(lineBuf_), std::end(lineBuf_), 0xff000000u);
             else renderLine(lineBuf_);
         }
         std::memcpy(front_.data() + size_t(y) * VGA_W, lineBuf_, sizeof lineBuf_);
@@ -114,8 +114,9 @@ void Azbk::vgaLine() {
     }
     if (vline_ < VGA_H && live_) {
         if (rep_ == 0) {
-            // Малый экран БК (бит 9 0177664 = 0): строки изображения за 192-й гаснут.
-            if (smallScreen_ && srcLine_ >= 192) std::fill(std::begin(lineBuf_), std::end(lineBuf_), 0xff000000u);
+            // Малый экран БК (бит 9 0177664 = 0): видна верхняя четверть кадра VGA
+            // (192 из 768 строк = 64 строки БК), остальное гаснет. Счёт — по строкам VGA, как в GID.
+            if (smallScreen_ && vline_ >= 192) std::fill(std::begin(lineBuf_), std::end(lineBuf_), 0xff000000u);
             else renderLine(lineBuf_);
         }
         std::memcpy(back_.data() + size_t(vline_) * VGA_W, lineBuf_, sizeof lineBuf_);
